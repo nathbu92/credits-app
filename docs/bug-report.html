@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signaler un bug</title>
+  <style>
+    /* Fonctionnel uniquement : ton thème CSS viendra ici ou dans un fichier à part. */
+    .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="bug-page">
+    <h1>Signaler un bug</h1>
+
+    <form id="bug-form" class="bug-form" novalidate>
+      <div class="field">
+        <label for="title">Résumé du bug</label>
+        <input id="title" name="title" type="text" maxlength="120" required>
+      </div>
+
+      <div class="field">
+        <label for="desc">Que s’est-il passé&nbsp;?</label>
+        <textarea id="desc" name="desc" rows="5" maxlength="5000" required></textarea>
+      </div>
+
+      <div class="field">
+        <label for="steps">Comment reproduire le bug&nbsp;? (facultatif)</label>
+        <textarea id="steps" name="steps" rows="4" maxlength="3000"></textarea>
+      </div>
+
+      <div class="field">
+        <label for="expected">Que devrait-il se passer&nbsp;? (facultatif)</label>
+        <textarea id="expected" name="expected" rows="3" maxlength="2000"></textarea>
+      </div>
+
+      <div class="field">
+        <label for="contact">Contact (facultatif)</label>
+        <input id="contact" name="contact" type="text" maxlength="120" placeholder="Pseudo ou e-mail, si tu veux une réponse">
+      </div>
+
+      <!-- Champ piège : invisible pour les humains, rempli par les robots. -->
+      <div class="hp" aria-hidden="true">
+        <label for="website">Ne pas remplir</label>
+        <input id="website" name="website" type="text" tabindex="-1" autocomplete="off">
+      </div>
+
+      <button id="submit" type="submit">Envoyer le bug</button>
+    </form>
+
+    <p id="status" class="status" role="status" aria-live="polite" hidden></p>
+  </main>
+
+  <script>
+    // ====== À MODIFIER ======
+    const REPO  = "nathbu92/credits-app"; // pour le test. En production : "PierideApp/Pieride"
+    const TOKEN = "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";               // remplace par le token (ou injecte-le au déploiement)
+    const TITLE_PREFIX = "[Bug] ";
+    const COOLDOWN_MS = 60 * 1000;        // délai minimum entre deux envois depuis le même navigateur
+    // ========================
+
+    const form   = document.getElementById("bug-form");
+    const button = document.getElementById("submit");
+    const status = document.getElementById("status");
+
+    function show(message, url) {
+      status.hidden = false;
+      status.textContent = message;
+      if (url) {
+        status.append(" ");
+        const a = document.createElement("a");
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = "Voir l’issue sur GitHub";
+        status.append(a);
+      }
+    }
+
+    function lastSent() {
+      try { return Number(localStorage.getItem("bugLastSent")) || 0; } catch { return 0; }
+    }
+    function markSent() {
+      try { localStorage.setItem("bugLastSent", String(Date.now())); } catch {}
+    }
+
+    function buildBody(f) {
+      const lines = [
+        "## Description",
+        f.desc.trim(),
+        "",
+        "## Étapes pour reproduire",
+        f.steps.trim() || "-",
+        "",
+        "## Comportement attendu",
+        f.expected.trim() || "-",
+        "",
+        "## Environnement",
+        "- Navigateur : " + navigator.userAgent,
+        "- Écran : " + window.screen.width + "×" + window.screen.height,
+        "- Langue : " + navigator.language,
+        "- Page : " + location.href,
+        "",
+        "## Contact",
+        f.contact.trim() || "-",
+        "",
+        "_Envoyé depuis le formulaire de signalement._"
+      ];
+      return lines.join("\n");
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+
+      const data = Object.fromEntries(new FormData(form));
+
+      // Robot détecté : on fait semblant que tout va bien.
+      if (data.website) { show("Merci, le bug a été envoyé."); form.reset(); return; }
+
+      if (!data.title.trim() || !data.desc.trim()) {
+        show("Remplis le résumé et la description du bug.");
+        return;
+      }
+
+      const wait = COOLDOWN_MS - (Date.now() - lastSent());
+      if (wait > 0) {
+        show("Patiente " + Math.ceil(wait / 1000) + " secondes avant d’envoyer un autre bug.");
+        return;
+      }
+
+      button.disabled = true;
+      show("Envoi en cours…");
+
+      try {
+        const res = await fetch("https://api.github.com/repos/" + REPO + "/issues", {
+          method: "POST",
+          headers: {
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + TOKEN,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            title: TITLE_PREFIX + data.title.trim(),
+            body: buildBody(data)
+          })
+        });
+
+        if (!res.ok) {
+          let detail = "";
+          try { detail = (await res.json()).message || ""; } catch {}
+          throw new Error("GitHub a répondu " + res.status + (detail ? " : " + detail : ""));
+        }
+
+        const issue = await res.json();
+        markSent();
+        form.reset();
+        show("Merci, le bug a été envoyé.", issue.html_url);
+      } catch (err) {
+        show("L’envoi a échoué. " + err.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
