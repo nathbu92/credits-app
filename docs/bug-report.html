@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Signaler un bug</title>
   <style>
-    /* Fonctionnel uniquement : ton thème CSS viendra ici ou dans un fichier à part. */
+    /* Fonctionnel uniquement : le thème CSS pourra être ajouté ici. */
     .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
     [hidden] { display: none !important; }
   </style>
@@ -37,10 +37,11 @@
 
       <div class="field">
         <label for="contact">Contact (facultatif)</label>
-        <input id="contact" name="contact" type="text" maxlength="120" placeholder="Pseudo ou e-mail, si tu veux une réponse">
+        <input id="contact" name="contact" type="text" maxlength="120"
+               placeholder="Pseudo ou e-mail, si tu veux une réponse">
       </div>
 
-      <!-- Champ piège : invisible pour les humains, rempli par les robots. -->
+      <!-- Champ piège anti-robot. -->
       <div class="hp" aria-hidden="true">
         <label for="website">Ne pas remplir</label>
         <input id="website" name="website" type="text" tabindex="-1" autocomplete="off">
@@ -53,70 +54,59 @@
   </main>
 
   <script>
-    // ====== À MODIFIER ======
-    const REPO  = "nathbu92/credits-app"; // pour le test. En production : "PierideApp/Pieride"
-    const TOKEN = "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";               // remplace par le token (ou injecte-le au déploiement)
-    const TITLE_PREFIX = "[Bug] ";
-    const COOLDOWN_MS = 60 * 1000;        // délai minimum entre deux envois depuis le même navigateur
-    // ========================
+    // API publique exposée par Tailscale Funnel sur le port HTTPS 8443.
+    // Aucun token GitHub ne doit être placé dans ce fichier.
+    const API_URL = "https://nath.tailffd3b0.ts.net:8443/api/bugs";
+    const COOLDOWN_MS = 60 * 1000;
 
-    const form   = document.getElementById("bug-form");
+    const form = document.getElementById("bug-form");
     const button = document.getElementById("submit");
     const status = document.getElementById("status");
 
     function show(message, url) {
       status.hidden = false;
-      status.textContent = message;
+      status.replaceChildren(document.createTextNode(message));
       if (url) {
         status.append(" ");
         const a = document.createElement("a");
         a.href = url;
         a.target = "_blank";
-        a.rel = "noopener";
+        a.rel = "noopener noreferrer";
         a.textContent = "Voir l’issue sur GitHub";
         status.append(a);
       }
     }
 
     function lastSent() {
-      try { return Number(localStorage.getItem("bugLastSent")) || 0; } catch { return 0; }
+      try { return Number(localStorage.getItem("bugLastSent")) || 0; }
+      catch { return 0; }
     }
+
     function markSent() {
-      try { localStorage.setItem("bugLastSent", String(Date.now())); } catch {}
+      try { localStorage.setItem("bugLastSent", String(Date.now())); }
+      catch {}
     }
 
-    function buildBody(f) {
-      const lines = [
-        "## Description",
-        f.desc.trim(),
-        "",
-        "## Étapes pour reproduire",
-        f.steps.trim() || "-",
-        "",
-        "## Comportement attendu",
-        f.expected.trim() || "-",
-        "",
-        "## Environnement",
-        "- Navigateur : " + navigator.userAgent,
-        "- Écran : " + window.screen.width + "×" + window.screen.height,
-        "- Langue : " + navigator.language,
-        "- Page : " + location.href,
-        "",
-        "## Contact",
-        f.contact.trim() || "-",
-        "",
-        "_Envoyé depuis le formulaire de signalement._"
-      ];
-      return lines.join("\n");
+    function buildEnvironment() {
+      return {
+        browser: navigator.userAgent,
+        screen: `${window.screen.width}×${window.screen.height}`,
+        language: navigator.language,
+        page: location.href
+      };
     }
 
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
       const data = Object.fromEntries(new FormData(form));
 
-      // Robot détecté : on fait semblant que tout va bien.
-      if (data.website) { show("Merci, le bug a été envoyé."); form.reset(); return; }
+      // Le serveur détecte aussi ce champ : cette vérification côté client
+      // n'est qu'un confort, jamais une protection de sécurité.
+      if (data.website) {
+        show("Merci, le bug a été envoyé.");
+        form.reset();
+        return;
+      }
 
       if (!data.title.trim() || !data.desc.trim()) {
         show("Remplis le résumé et la description du bug.");
@@ -125,7 +115,7 @@
 
       const wait = COOLDOWN_MS - (Date.now() - lastSent());
       if (wait > 0) {
-        show("Patiente " + Math.ceil(wait / 1000) + " secondes avant d’envoyer un autre bug.");
+        show(`Patiente ${Math.ceil(wait / 1000)} secondes avant un nouvel envoi.`);
         return;
       }
 
@@ -133,31 +123,36 @@
       show("Envoi en cours…");
 
       try {
-        const res = await fetch("https://api.github.com/repos/" + REPO + "/issues", {
+        const response = await fetch(API_URL, {
           method: "POST",
-          headers: {
-            "Accept": "application/vnd.github+json",
-            "Authorization": "Bearer " + TOKEN,
-            "Content-Type": "application/json"
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            title: TITLE_PREFIX + data.title.trim(),
-            body: buildBody(data)
+            title: data.title.trim(),
+            description: data.desc.trim(),
+            steps: data.steps.trim(),
+            expected: data.expected.trim(),
+            contact: data.contact.trim(),
+            website: data.website,
+            environment: buildEnvironment()
           })
         });
 
-        if (!res.ok) {
-          let detail = "";
-          try { detail = (await res.json()).message || ""; } catch {}
-          throw new Error("GitHub a répondu " + res.status + (detail ? " : " + detail : ""));
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const messages = {
+            400: "Les informations envoyées sont incomplètes ou invalides.",
+            413: "Le signalement est trop volumineux.",
+            429: "Trop de tentatives. Réessaie dans quelques instants.",
+            502: "GitHub n’a pas pu créer l’issue. Le serveur a enregistré l’erreur."
+          };
+          throw new Error(messages[response.status] || result.error || `Erreur du serveur (${response.status}).`);
         }
 
-        const issue = await res.json();
         markSent();
         form.reset();
-        show("Merci, le bug a été envoyé.", issue.html_url);
-      } catch (err) {
-        show("L’envoi a échoué. " + err.message);
+        show("Merci, ton signalement a bien été transmis.", result.html_url);
+      } catch (error) {
+        show(`L’envoi a échoué. ${error.message || "Vérifie ta connexion puis réessaie."}`);
       } finally {
         button.disabled = false;
       }
